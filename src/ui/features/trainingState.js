@@ -18,7 +18,11 @@ export const trState = {
   /** @type {string[]} */
   chips: [],
   locked: false,
+  /** @type {string | null} */
   imgUrl: null,
+  /** @type {string | null} */
+  imgForId: null,
+  imgExpanded: false,
   /** @type {{ loading: boolean, text?: string, error?: string } | null} */
   aiCheck: null
 };

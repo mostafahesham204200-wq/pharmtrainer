@@ -20,8 +20,12 @@ export async function renderSessionView(onRerender, allBrandNames) {
   }
   if (!trState.questionStartedAt) trState.questionStartedAt = Date.now();
 
-  if (q.imageId && !trState.imgUrl) {
-    trState.imgUrl = await getImageObjectUrl(q.imageId);
+  const nextImgId = q.imageId || null;
+  if (nextImgId !== trState.imgForId) {
+    if (trState.imgUrl) URL.revokeObjectURL(trState.imgUrl);
+    trState.imgUrl = nextImgId ? await getImageObjectUrl(nextImgId) : null;
+    trState.imgForId = nextImgId;
+    trState.imgExpanded = false;
   }
 
   const total = sess.questions.length;
@@ -32,8 +36,29 @@ export async function renderSessionView(onRerender, allBrandNames) {
 
   let bodyHtml = '';
   if (q.kind === 'mcq') {
+    let headerHtml = '';
+    if (q.imageOnly) {
+      headerHtml = `<div class="quiz-img-wrap">${trState.imgUrl ? `<img src="${trState.imgUrl}" alt="صورة علبة الدواء" class="quiz-img" />` : '<div class="text-muted">جارٍ تحميل الصورة...</div>'}</div>`;
+    } else if (q.subject) {
+      headerHtml = `<div class="quiz-subject ltr" style="font-size:19px;">${escapeHtml(q.subject)}</div>`;
+    } else if (q.imageId && trState.imgUrl) {
+      headerHtml = `
+        <div class="quiz-brand-media ${trState.imgExpanded ? 'expanded' : ''}">
+          <button type="button" class="quiz-brand-thumb" id="btn-zoom-img" aria-label="تكبير أو تصغير صورة العلبة" title="اضغط لتكبير/تصغير الصورة">
+            <img src="${trState.imgUrl}" alt="صورة علبة ${escapeHtml(q.brandName)}" />
+          </button>
+          <div class="quiz-brand-info ltr">
+            <div class="quiz-brand-name">${escapeHtml(q.brandName)}</div>
+            ${q.subtitle ? `<div class="quiz-brand-sub text-muted">${escapeHtml(q.subtitle)}</div>` : ''}
+          </div>
+        </div>
+      `;
+    } else {
+      headerHtml = `<div class="quiz-subject ltr">${escapeHtml(q.brandName)}</div>${q.subtitle ? `<div class="text-muted ltr" style="text-align:center;font-size:14px;margin-bottom:12px;">${escapeHtml(q.subtitle)}</div>` : ''}`;
+    }
+
     bodyHtml = `
-      ${q.imageId ? `<div class="quiz-img-wrap">${trState.imgUrl ? `<img src="${trState.imgUrl}" alt="صورة علبة الدواء" class="quiz-img" />` : '<div class="text-muted">جارٍ تحميل الصورة...</div>'}</div>` : q.subject ? `<div class="quiz-subject ltr" style="font-size:19px;">${escapeHtml(q.subject)}</div>` : `<div class="quiz-subject ltr">${escapeHtml(q.brandName)}</div>${q.subtitle ? `<div class="text-muted ltr" style="text-align:center;font-size:14px;margin-bottom:12px;">${escapeHtml(q.subtitle)}</div>` : ''}`}
+      ${headerHtml}
       <div class="quiz-options">
         ${q.options.map((opt, idx) => {
           let cls = 'quiz-opt';
@@ -95,6 +120,7 @@ export async function renderSessionView(onRerender, allBrandNames) {
         <div style="font-weight:700;color:${fb.correct ? 'var(--success)' : 'var(--error)'};margin-bottom:4px;">
           ${fb.status === 'almost' ? 'قريبة جداً — إجابة مقبولة!' : fb.correct ? 'إجابة صحيحة' : 'إجابة غير صحيحة'}
         </div>
+        ${q.imageOnly && q.brandName ? `<div style="font-size:13px;margin-bottom:2px;">الصنف: <bdi class="ltr" style="font-weight:700;">${escapeHtml(q.brandName)}</bdi></div>` : ''}
         <div style="font-size:14px;">الإجابة الصحيحة: <bdi class="ltr" style="font-weight:700;">${escapeHtml(q.answer)}</bdi></div>
         ${fb.detail ? `<div style="font-size:13px;margin-top:4px;">${fb.detail}</div>` : ''}
       ${aiCheckAvailable && q.kind === 'audio_type' && !fb.correct ? `
@@ -116,7 +142,14 @@ export async function renderSessionView(onRerender, allBrandNames) {
     bind: () => {
       document.getElementById('btn-exit-quiz')?.addEventListener('click', async () => {
         await abandonSession(sess);
-        trState.activeSession = null; trState.feedback = null; trState.chips = []; trState.imgUrl = null; trState.aiCheck = null;
+        if (trState.imgUrl) URL.revokeObjectURL(trState.imgUrl);
+        trState.activeSession = null; trState.feedback = null; trState.chips = [];
+        trState.imgUrl = null; trState.imgForId = null; trState.imgExpanded = false; trState.aiCheck = null;
+        onRerender();
+      });
+
+      document.getElementById('btn-zoom-img')?.addEventListener('click', () => {
+        trState.imgExpanded = !trState.imgExpanded;
         onRerender();
       });
 
@@ -187,8 +220,9 @@ export async function renderSessionView(onRerender, allBrandNames) {
 
       document.getElementById('btn-next-q')?.addEventListener('click', () => {
         const nextSess = trState.feedback?.nextSession;
-        trState.feedback = null; trState.chips = []; trState.aiCheck = null; trState.questionStartedAt = Date.now();
-        if (trState.imgUrl) { URL.revokeObjectURL(trState.imgUrl); trState.imgUrl = null; }
+        trState.feedback = null; trState.chips = []; trState.aiCheck = null;
+        trState.imgExpanded = false; trState.questionStartedAt = Date.now();
+        if (trState.imgUrl) { URL.revokeObjectURL(trState.imgUrl); trState.imgUrl = null; trState.imgForId = null; }
         if (nextSess && nextSess.status === 'completed') {
           trState.lastSummary = nextSess;
           trState.activeSession = null;

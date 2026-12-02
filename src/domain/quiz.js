@@ -4,11 +4,12 @@ import { editDistance } from './matcher.js';
 import { findLookalikes } from './lasa.js';
 
 export const MODES = [
-  { id: 'image', label: 'التعرف على العلبة (صورة)', facet: 'visual', requires: ['imageId'] },
-  { id: 'audio', label: 'التعرف السمعي (نطق)', facet: 'audio', requires: [] },
+  { id: 'active_ingredient', label: 'المادة الفعالة (Active Ingredient)', facet: 'ingredient', requires: ['activeIngredient'] },
+  { id: 'drug_class', label: 'التصنيف الدوائي (Class)', facet: 'class', requires: ['drugClassLabel'] },
   { id: 'brand_to_indication', label: 'من الاسم إلى الاستخدام', facet: 'indication', requires: ['indicationLabel'] },
   { id: 'indication_to_brand', label: 'من الاستخدام إلى الاسم', facet: 'reverse-indication', requires: ['indicationLabel'] },
-  { id: 'drug_class', label: 'التصنيف الدوائي (Class)', facet: 'class', requires: ['drugClassLabel'] },
+  { id: 'image', label: 'اختبار صورة العلبة (مادة فعالة / استخدام)', facet: 'visual', requires: ['imageId'] },
+  { id: 'audio', label: 'التعرف السمعي (نطق)', facet: 'audio', requires: [] },
   { id: 'lasa', label: 'تفريق الأسماء المتشابهة (LASA)', facet: 'lasa', requires: ['activeIngredient'] },
   { id: 'refrigerated', label: 'أدوية الثلاجة', facet: 'refrigeration', requires: [] },
   { id: 'weakness', label: 'نقاط الضعف والمراجعة', facet: 'mixed', requires: [] },
@@ -38,7 +39,8 @@ export function checkEligibility(items, mode, opts = {}) {
   });
 
   const eligible = scoped.filter((it) => {
-    if (mode === 'image') return Boolean(it.imageId);
+    if (mode === 'active_ingredient') return Boolean(it.activeIngredient);
+    if (mode === 'image') return Boolean(it.imageId && (it.activeIngredient || it.indicationLabel));
     if (mode === 'brand_to_indication' || mode === 'indication_to_brand') return Boolean(it.indicationLabel);
     if (mode === 'drug_class') return Boolean(it.drugClassLabel);
     if (mode === 'lasa') return findLookalikes(it, scoped, { limit: 1 }).length > 0;
@@ -47,6 +49,7 @@ export function checkEligibility(items, mode, opts = {}) {
 
   return {
     totalInScope: scoped.length,
+    scoped,
     eligible,
     excludedCount: scoped.length - eligible.length
   };
@@ -77,6 +80,9 @@ function pickSmartDistractors(target, pool, getValue, count, rng) {
 
 /**
  * Build a single question for a specific mode. Returns null if unambiguous question cannot be built.
+ * Note: Package-image questions NEVER ask for the Brand Name (which is printed on the box).
+ * Questions about a drug's Class, Indication, Active Ingredient, or Refrigeration attach `imageId`
+ * alongside `brandName` so the learner visually associates the package with its clinical info.
  */
 function buildQuestion(item, mode, pool, rng) {
   if (mode === 'refrigerated') {
@@ -88,6 +94,7 @@ function buildQuestion(item, mode, pool, rng) {
       variantId: item.id,
       brandId: item.brandId,
       brandName: item.brandName,
+      ...(item.imageId ? { imageId: item.imageId } : {}),
       subtitle: [item.strength, item.dosageForm].filter(Boolean).join(' · '),
       prompt: 'هل يتطلب هذا الصنف الحفظ في الثلاجة؟',
       options: ['نعم — يحفظ في الثلاجة', 'لا — درجة حرارة الغرفة'],
@@ -110,22 +117,73 @@ function buildQuestion(item, mode, pool, rng) {
     };
   }
 
-  if (mode === 'image') {
-    if (!item.imageId) return null;
-    const distractors = pickSmartDistractors(item, pool, (x) => x.brandName, 3, rng);
+  if (mode === 'active_ingredient') {
+    if (!item.activeIngredient) return null;
+    const safePool = pool.filter((x) => normalizeText(x.brandName) !== normalizeText(item.brandName));
+    const distractors = pickSmartDistractors(item, safePool, (x) => x.activeIngredient, 3, rng);
     if (distractors.length < 1) return null;
     return {
-      id: `${item.id}:img`,
+      id: `${item.id}:ing`,
       mode,
-      facet: 'visual',
+      facet: 'ingredient',
       kind: 'mcq',
       variantId: item.id,
       brandId: item.brandId,
       brandName: item.brandName,
+      ...(item.imageId ? { imageId: item.imageId } : {}),
+      subtitle: [item.strength, item.dosageForm].filter(Boolean).join(' · '),
+      prompt: 'ما هي المادة الفعالة (Active Ingredient) لهذا الصنف؟',
+      options: shuffle([item.activeIngredient, ...distractors], rng),
+      answer: item.activeIngredient
+    };
+  }
+
+  if (mode === 'image') {
+    if (!item.imageId) return null;
+    const safePool = pool.filter((x) => normalizeText(x.brandName) !== normalizeText(item.brandName));
+    const ingDistractors = item.activeIngredient
+      ? pickSmartDistractors(item, safePool, (x) => x.activeIngredient, 3, rng)
+      : [];
+    const indDistractors = item.indicationLabel
+      ? pickSmartDistractors(item, safePool, (x) => x.indicationLabel, 3, rng)
+      : [];
+
+    /** @type {Array<'ingredient' | 'indication'>} */
+    const choices = [];
+    if (item.activeIngredient && ingDistractors.length >= 1) choices.push('ingredient');
+    if (item.indicationLabel && indDistractors.length >= 1) choices.push('indication');
+    if (choices.length === 0) return null;
+
+    const ask = choices[Math.floor(rng() * choices.length)];
+    if (ask === 'ingredient') {
+      return {
+        id: `${item.id}:img:ing`,
+        mode,
+        facet: 'visual',
+        kind: 'mcq',
+        imageOnly: true,
+        variantId: item.id,
+        brandId: item.brandId,
+        brandName: item.brandName,
+        imageId: item.imageId,
+        prompt: 'من صورة العبوة الظاهرة: ما هي المادة الفعالة (Active Ingredient) لهذا الدواء؟',
+        options: shuffle([item.activeIngredient, ...ingDistractors], rng),
+        answer: item.activeIngredient
+      };
+    }
+    return {
+      id: `${item.id}:img:ind`,
+      mode,
+      facet: 'visual',
+      kind: 'mcq',
+      imageOnly: true,
+      variantId: item.id,
+      brandId: item.brandId,
+      brandName: item.brandName,
       imageId: item.imageId,
-      prompt: 'ما هو الاسم التجاري للعبوة الظاهرة في الصورة؟',
-      options: shuffle([item.brandName, ...distractors], rng),
-      answer: item.brandName
+      prompt: 'من صورة العبوة الظاهرة: ما هو الاستخدام الرئيسي (Primary Indication) لهذا الدواء؟',
+      options: shuffle([item.indicationLabel, ...indDistractors], rng),
+      answer: item.indicationLabel
     };
   }
 
@@ -143,6 +201,7 @@ function buildQuestion(item, mode, pool, rng) {
       variantId: item.id,
       brandId: item.brandId,
       brandName: item.brandName,
+      ...(item.imageId ? { imageId: item.imageId } : {}),
       subtitle: [item.strength, item.dosageForm].filter(Boolean).join(' · '),
       prompt: 'ما هو التصنيف الدوائي (Drug Class) لهذا الصنف؟',
       options: shuffle([item.drugClassLabel, ...distractors], rng),
@@ -163,6 +222,7 @@ function buildQuestion(item, mode, pool, rng) {
       variantId: item.id,
       brandId: item.brandId,
       brandName: item.brandName,
+      ...(item.imageId ? { imageId: item.imageId } : {}),
       subtitle: [item.strength, item.dosageForm].filter(Boolean).join(' · '),
       prompt: 'ما هو الاستخدام الرئيسي (Primary Indication) لهذا الصنف؟',
       options: shuffle([item.indicationLabel, ...distractors], rng),
@@ -225,7 +285,7 @@ export function generateQuizBatch(items, opts = {}) {
   const cards = opts.cards || [];
   const now = opts.now || Date.now();
 
-  const { eligible, excludedCount, totalInScope } = checkEligibility(items, mode, opts);
+  const { eligible, scoped, excludedCount, totalInScope } = checkEligibility(items, mode, opts);
   if (eligible.length === 0) {
     return { questions: [], excludedCount, totalInScope, skippedCount: 0 };
   }
@@ -248,17 +308,28 @@ export function generateQuizBatch(items, opts = {}) {
 
   for (const item of ordered) {
     if (questions.length >= batchSize) break;
-    let targetMode = mode;
     if (mode === 'mixed' || mode === 'weakness') {
-      const availModes = ['audio', 'refrigerated'];
-      if (item.imageId) availModes.push('image');
-      if (item.drugClassLabel) availModes.push('drug_class');
-      if (item.indicationLabel) availModes.push('brand_to_indication');
-      if (findLookalikes(item, eligible, { limit: 1 }).length > 0) availModes.push('lasa');
-      targetMode = availModes[Math.floor(rng() * availModes.length)];
+      const availModes = shuffle([
+        'audio',
+        'refrigerated',
+        ...(item.activeIngredient ? ['active_ingredient'] : []),
+        ...(item.drugClassLabel ? ['drug_class'] : []),
+        ...(item.indicationLabel ? ['brand_to_indication'] : []),
+        ...(item.imageId && (item.activeIngredient || item.indicationLabel) ? ['image'] : []),
+        ...(findLookalikes(item, scoped, { limit: 1 }).length > 0 ? ['lasa'] : [])
+      ], rng);
+      let q = null;
+      for (const m of availModes) {
+        const cand = buildQuestion(item, m, scoped, rng);
+        if (cand && !seenKeys.has(cand.id)) { q = cand; break; }
+      }
+      if (!q) { skippedCount++; continue; }
+      seenKeys.add(q.id);
+      questions.push(q);
+      continue;
     }
 
-    const q = buildQuestion(item, targetMode, eligible, rng);
+    const q = buildQuestion(item, mode, scoped, rng);
     if (!q || seenKeys.has(q.id)) {
       skippedCount++;
       continue;

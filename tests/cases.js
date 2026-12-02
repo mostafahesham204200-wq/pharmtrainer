@@ -285,4 +285,50 @@ test('normalizeUnit equates "500 mg" and "500mg" and "1 gm" -> "1g"', () => {
       assertEq(editDistance('kitten', 'sitting'), 3);
       assertEq(editDistance('', 'abc'), 3);
     });
+
+    test('drug_class, brand_to_indication, and active_ingredient attach imageId alongside brandName', () => {
+      const items = [
+        { id: '1', brandId: 'b1', brandName: 'Panadol', activeIngredient: 'Paracetamol', drugClassLabel: 'Analgesic', indicationLabel: 'Pain', imageId: 'img-panadol', category: 'drug', refrigerated: false },
+        { id: '2', brandId: 'b2', brandName: 'Augmentin', activeIngredient: 'Amoxicillin + Clavulanate', drugClassLabel: 'Antibiotic', indicationLabel: 'Infection', category: 'drug', refrigerated: false },
+        { id: '3', brandId: 'b3', brandName: 'Antodine', activeIngredient: 'Famotidine', drugClassLabel: 'H2 Blocker', indicationLabel: 'Ulcer', imageId: 'img-antodine', category: 'drug', refrigerated: false }
+      ];
+      for (const mode of ['active_ingredient', 'drug_class', 'brand_to_indication']) {
+        const batch = generateQuizBatch(items, { mode, batchSize: 10 });
+        assertEq(batch.questions.length, 3);
+        const panadolQ = batch.questions.find((q) => q.brandName === 'Panadol');
+        const augQ = batch.questions.find((q) => q.brandName === 'Augmentin');
+        assertEq(panadolQ.imageId, 'img-panadol');
+        assertEq(Boolean(panadolQ.imageOnly), false);
+        assertEq(augQ.imageId, undefined);
+      }
+    });
+
+    test('image mode asks for activeIngredient or indication (never brandName) and uses scoped distractors', () => {
+      const items = [
+        { id: '1', brandId: 'b1', brandName: 'Panadol', activeIngredient: 'Paracetamol', indicationLabel: 'Pain and fever', imageId: 'img-1', category: 'drug', refrigerated: false },
+        { id: '2', brandId: 'b2', brandName: 'Augmentin', activeIngredient: 'Amoxicillin', indicationLabel: 'Bacterial infection', category: 'drug', refrigerated: false },
+        { id: '3', brandId: 'b3', brandName: 'IncompleteBox', imageId: 'img-3', category: 'drug', refrigerated: false }
+      ];
+      const batch = generateQuizBatch(items, { mode: 'image', batchSize: 10 });
+      assertEq(batch.questions.length, 1); // Only Panadol has image + ingredient/indication; distractors come from Augmentin
+      const q = batch.questions[0];
+      assertEq(q.imageOnly, true);
+      assertEq(q.imageId, 'img-1');
+      assertEq(q.answer === 'Panadol', false);
+      assertEq(q.options.includes('Panadol'), false);
+      assertEq(q.answer === 'Paracetamol' || q.answer === 'Pain and fever', true);
+    });
+
+    test('lasa, audio, and indication_to_brand never leak package imageId', () => {
+      const items = [
+        { id: '1', brandId: 'b1', brandName: 'Lamictal', activeIngredient: 'Lamotrigine', indicationLabel: 'Epilepsy', imageId: 'img-1', category: 'drug', refrigerated: false },
+        { id: '2', brandId: 'b2', brandName: 'Lamisil', activeIngredient: 'Terbinafine', indicationLabel: 'Fungal infection', imageId: 'img-2', category: 'drug', refrigerated: false }
+      ];
+      for (const mode of ['lasa', 'audio', 'indication_to_brand']) {
+        const batch = generateQuizBatch(items, { mode, batchSize: 10 });
+        for (const q of batch.questions) {
+          assertEq(q.imageId, undefined);
+        }
+      }
+    });
 }

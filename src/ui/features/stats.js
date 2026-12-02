@@ -6,7 +6,8 @@ import { esc as escapeHtml } from '../utils/html.js';
 
 const MODE_LABELS = new Map(MODES.map((m) => [m.id, m.label]));
 const FACET_LABELS = {
-  visual: 'التعرف بالصورة',
+  ingredient: 'المادة الفعالة',
+  visual: 'اختبار صورة العلبة',
   audio: 'التعرف السمعي',
   indication: 'الاسم ← الاستخدام',
   'reverse-indication': 'الاستخدام ← الاسم',

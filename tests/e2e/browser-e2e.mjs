@@ -34,9 +34,16 @@ async function runMode(mode) {
   await p.selectOption('#tr-size', '10');
   await p.click('#btn-start-quiz'); await p.waitForTimeout(400);
   let answered = 0;
+  let sideBySideSeen = 0, imgOnlySeen = 0, brandLeakedInImg = 0;
   for (let i = 0; i < 25; i++) {
     if (await p.locator('#btn-next-batch').count()) break;
     if (await p.locator('#btn-next-q').count()) { await p.click('#btn-next-q'); await p.waitForTimeout(150); continue; }
+    if (await p.locator('.quiz-brand-media img').count()) sideBySideSeen++;
+    if (await p.locator('.quiz-img-wrap img').count()) {
+      imgOnlySeen++;
+      const opts = await p.locator('[data-mcq-opt]').evaluateAll((els) => els.map((e) => e.getAttribute('data-mcq-opt')));
+      if (opts.some((o) => ['ImgOne', 'ImgTwo', 'ImgThree'].includes(o || ''))) brandLeakedInImg++;
+    }
     if (await p.locator('[data-mcq-opt]').count()) { await p.locator('[data-mcq-opt]').first().click(); answered++; }
     else if (await p.locator('#audio-input').count()) { await p.fill('#audio-input', 'zzz'); await p.locator('#audio-form button[type=submit]').click(); answered++; }
     else if (await p.locator('#chip-input').count()) { await p.fill('#chip-input', 'zzz'); await p.click('#btn-add-chip'); await p.click('#btn-submit-set'); answered++; }
@@ -45,9 +52,9 @@ async function runMode(mode) {
   }
   await p.waitForTimeout(300);
   const summary = await p.locator('#btn-next-batch').count();
-  return `${mode}: answered ${answered}, summary ${summary ? 'shown' : 'MISSING'}`;
+  return `${mode}: answered ${answered}, sideBySide=${sideBySideSeen}, imgOnly=${imgOnlySeen}, brandLeaked=${brandLeakedInImg}, summary ${summary ? 'shown' : 'MISSING'}`;
 }
-for (const m of ['drug_class', 'image', 'audio', 'brand_to_indication', 'indication_to_brand', 'lasa', 'refrigerated', 'weakness', 'mixed']) console.log(await runMode(m));
+for (const m of ['active_ingredient', 'drug_class', 'brand_to_indication', 'image', 'audio', 'indication_to_brand', 'lasa', 'refrigerated', 'weakness', 'mixed']) console.log(await runMode(m));
 
 // resume active session after reload
 await p.evaluate(() => { location.hash = '#training'; }); await p.waitForTimeout(400);

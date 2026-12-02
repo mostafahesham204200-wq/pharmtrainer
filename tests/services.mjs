@@ -220,10 +220,30 @@ await test('backup: corrupted ZIP and tampered checksum are refused', async () =
   ok(!(await previewBackupZip(new File(['not a zip'], 'x.zip'))).ok);
   const { blob } = await exportBackupZip();
   const bytes = new Uint8Array(await blob.arrayBuffer());
-  const i = bytes.findIndex((_, k) => k > 200 && bytes[k] === 0x5b); // '[' in a JSON table
-  bytes[i + 1] = bytes[i + 1] ^ 0x01;
+  const needle = new TextEncoder().encode('Panadol');
+  const i = bytes.findIndex((_, k) => needle.every((b, j) => bytes[k + j] === b));
+  ok(i > 0, 'Panadol found in backup table');
+  bytes[i] = bytes[i] ^ 0x01;
   const res = await previewBackupZip(new File([bytes], 'bad.zip'));
   ok(!res.ok, 'tampering must be detected');
+});
+
+await test('training: active_ingredient attaches imageId; image mode never asks brandName', async () => {
+  const bytes = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4, 5, 6, 7, 8]);
+  const f = new File([bytes], 'box.jpg', { type: 'image/jpeg' });
+  await saveVariant(drug({ brandName: 'Panadol', activeIngredient: 'Paracetamol', indicationLabel: 'Pain', imageFile: f }));
+  await saveVariant(drug({ brandName: 'Brufen', activeIngredient: 'Ibuprofen', indicationLabel: 'Inflammation' }));
+  const ing = await startTrainingBatch({ mode: 'active_ingredient', batchSize: 5, category: 'drug' });
+  ok(ing.ok);
+  const pQ = ing.session.questions.find((q) => q.brandName === 'Panadol');
+  ok(Boolean(pQ.imageId) && !pQ.imageOnly, 'Panadol question should carry imageId alongside brandName');
+  await abandonSession(ing.session);
+
+  const img = await startTrainingBatch({ mode: 'image', batchSize: 5, category: 'drug' });
+  ok(img.ok);
+  eq(img.session.questions.length, 1);
+  eq(img.session.questions[0].imageOnly, true);
+  ok(img.session.questions[0].answer !== 'Panadol', 'image mode must not ask for Brand Name');
 });
 
 await test('secretBox: round-trip and wrong passphrase', async () => {

@@ -1,6 +1,6 @@
 {
   "name": "pharmtrainer",
-  "version": "7.3.0",
+  "version": "7.4.0",
   "private": true,
   "type": "module",
   "description": "PharmTrainer — offline-first pharmacy brand-name trainer (zero-build PWA).",
