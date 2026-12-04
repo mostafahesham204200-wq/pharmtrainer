@@ -110,9 +110,11 @@ export async function commitImportPlan(plan, imageFiles, acceptedConflictRows = 
         ...(nv.strength ? { strength: nv.strength } : {}),
         ...(nv.dosageForm ? { dosageForm: nv.dosageForm } : {}),
         ...(nv.activeIngredient ? { activeIngredient: nv.activeIngredient } : {}),
+        ...(nv.broadCategory ? { broadCategory: nv.broadCategory } : {}),
         ...(drugClassId ? { drugClassId } : {}),
         ...(indicationId ? { indicationId } : {}),
         ...(imageId ? { imageId } : {}),
+        ...(nv.forceComplete ? { forceComplete: true } : {}),
         refrigerated: Boolean(nv.refrigerated), source: 'import',
         activeDedupeKey: nv.dedupeKey, createdAt: now, updatedAt: now
       }
@@ -124,9 +126,11 @@ export async function commitImportPlan(plan, imageFiles, acceptedConflictRows = 
     if (!existing) continue;
     const patch = { ...existing, updatedAt: now };
     if (en.fields.activeIngredient) patch.activeIngredient = en.fields.activeIngredient;
+    if (en.fields.broadCategory) patch.broadCategory = en.fields.broadCategory;
     if (en.fields.drugClass) patch.drugClassId = ensureTax('drugClasses', classMap, en.fields.drugClass);
     if (en.fields.indication) patch.indicationId = ensureTax('indications', indMap, en.fields.indication);
     if (en.fields.imageFilename) patch.imageId = await ensureImage(en.fields.imageFilename);
+    if (en.fields.forceComplete) patch.forceComplete = true;
     ops.push({ store: 'variants', op: 'put', value: patch });
   }
 
@@ -137,6 +141,7 @@ export async function commitImportPlan(plan, imageFiles, acceptedConflictRows = 
     const patch = { ...existing, updatedAt: now };
     for (const f of cf.fields) {
       if (f.field === 'activeIngredient') patch.activeIngredient = f.incoming;
+      if (f.field === 'broadCategory') patch.broadCategory = f.incoming;
       if (f.field === 'drugClass') patch.drugClassId = ensureTax('drugClasses', classMap, f.incoming);
       if (f.field === 'indication') patch.indicationId = ensureTax('indications', indMap, f.incoming);
       if (f.field === 'refrigerated') patch.refrigerated = Boolean(f.incoming);

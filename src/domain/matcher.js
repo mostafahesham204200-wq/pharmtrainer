@@ -94,3 +94,61 @@ export function gradeBrandSet(givenBrands, expectedBrands) {
 
   return { correct, partialScore, matched, missed, extra };
 }
+
+/**
+ * Grade "Indication / Active Recall" by accepting ANY single valid brand from `expectedBrands`
+ * with fuzzy typo tolerance, and returning all remaining sibling brands in the library as extra info.
+ * @param {string | string[]} typedInput
+ * @param {string[]} expectedBrands
+ * @param {string[]} [allBrandNames]
+ * @returns {{ correct: boolean, status: 'exact' | 'almost' | 'wrong', matchedBrand: string, otherBrands: string[] }}
+ */
+export function matchAnyBrandRecall(typedInput, expectedBrands, allBrandNames = []) {
+  const candidates = (Array.isArray(typedInput) ? typedInput : String(typedInput || '').split(/[,،;/\n]+/))
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  if (!candidates.length || !expectedBrands.length) {
+    return { correct: false, status: 'wrong', matchedBrand: '', otherBrands: expectedBrands };
+  }
+
+  const expectedNormSet = new Set(expectedBrands.map((b) => normalizeText(b)));
+  const nonExpectedPool = allBrandNames.filter((b) => !expectedNormSet.has(normalizeText(b)));
+
+  // 1. Check exact match first across any entered candidate
+  for (const cand of candidates) {
+    const cNorm = normalizeText(cand);
+    const exact = expectedBrands.find((exp) => normalizeText(exp) === cNorm);
+    if (exact) {
+      return {
+        correct: true,
+        status: 'exact',
+        matchedBrand: exact,
+        otherBrands: expectedBrands.filter((b) => normalizeText(b) !== normalizeText(exact))
+      };
+    }
+  }
+
+  // 2. Check fuzzy match ("almost") against expected brands while rejecting closer unrelated brands
+  for (const cand of candidates) {
+    let bestExp = '';
+    let bestDist = Infinity;
+    for (const exp of expectedBrands) {
+      const m = matchBrandAnswer(cand, exp, [...nonExpectedPool, exp]);
+      if ((m.status === 'exact' || m.status === 'almost') && m.distance < bestDist) {
+        bestDist = m.distance;
+        bestExp = exp;
+      }
+    }
+    if (bestExp) {
+      return {
+        correct: true,
+        status: 'almost',
+        matchedBrand: bestExp,
+        otherBrands: expectedBrands.filter((b) => normalizeText(b) !== normalizeText(bestExp))
+      };
+    }
+  }
+
+  return { correct: false, status: 'wrong', matchedBrand: '', otherBrands: expectedBrands };
+}

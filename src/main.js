@@ -13,8 +13,9 @@ import { AR } from './ui/i18n/ar.js';
 const state = { route: 'home', theme: 'light', updateReady: false, waitingWorker: null, applyingUpdate: false };
 
 function getRouteFromHash() {
-  const h = (location.hash || '#home').replace('#', '');
-  return ['home', 'library', 'training', 'stats', 'more'].includes(h) ? h : 'home';
+  const raw = (location.hash || '#home').replace(/^#/, '');
+  const base = raw.split('?')[0].split('/')[0];
+  return ['home', 'library', 'training', 'stats', 'more'].includes(base) ? base : 'home';
 }
 
 function applyTheme(theme) {
@@ -57,7 +58,9 @@ async function render() {
 
     bindGlobalEvents();
     if (bindView) bindView();
+    /** @type {any} */ (window).__markPharmTrainerBooted?.();
   } catch (err) {
+    /** @type {any} */ (window).__markPharmTrainerBooted?.();
     root.innerHTML = `<main class="page-shell"><section class="card"><h2 class="section-title">${AR.common.errorTitle}</h2><button class="btn btn-primary" id="btn-recover" type="button">${AR.common.errorRecover}</button></section></main>`;
     document.getElementById('btn-recover')?.addEventListener('click', () => render());
   }

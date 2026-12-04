@@ -14,7 +14,9 @@ export async function startTrainingBatch(opts) {
     id: generateId(),
     mode: opts.mode,
     category: opts.category || 'drug',
+    classFilter: opts.classFilter || '',
     hardMode: Boolean(opts.hardMode),
+    examMode: Boolean(opts.examMode),
     questions: batch.questions,
     index: 0,
     results: [],
@@ -62,10 +64,15 @@ export async function recordAttempt(session, question, evalResult, responseMs) {
 
   const nextResults = [...session.results, {
     questionId: question.id,
+    variantId: question.variantId,
+    brandId: question.brandId,
     brandName: question.brandName,
+    prompt: question.prompt,
+    subject: question.subject || question.indicationLabel || '',
     correct: Boolean(evalResult.correct),
-    answer: question.answer,
-    given: evalResult.answerGiven || ''
+    answer: evalResult.matchedBrand || question.answer,
+    given: evalResult.answerGiven || '',
+    ...(evalResult.otherBrands?.length ? { otherBrands: evalResult.otherBrands } : {})
   }];
 
   const nextIndex = session.index + 1;

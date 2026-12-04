@@ -3,6 +3,7 @@ import { getAll, getByIndex, runAtomicBatch } from '../data/db.js';
 import { cleanOptionalField, generateId, normalizeText } from '../domain/normalize.js';
 import { buildBrandKey, buildVariantDedupeKey, validateBrandCode } from '../domain/identity.js';
 import { getMissingFields } from '../domain/search.js';
+import { resolveBroadCategory, normalizeBroadCategory } from '../domain/categories.js';
 import { processImageBytes } from './importService.js';
 import { getSetting, setSetting } from '../data/repositories.js';
 
@@ -53,13 +54,24 @@ export async function getEnrichedLibrary() {
       if (!brand || brand.deletedAt) return null;
       const cls = v.drugClassId ? classMap.get(v.drugClassId) : null;
       const ind = v.indicationId ? indMap.get(v.indicationId) : null;
+      const drugClassLabel = cls ? cls.label : undefined;
+      const indicationLabel = ind ? ind.label : undefined;
+      const broadCategory = resolveBroadCategory({
+        broadCategory: v.broadCategory,
+        drugClassLabel,
+        dosageForm: v.dosageForm,
+        indicationLabel,
+        activeIngredient: v.activeIngredient
+      });
       return {
         ...v,
         brandName: brand.name,
         category: v.category || 'drug',
         brandCode: brand.brandCode,
-        drugClassLabel: cls ? cls.label : undefined,
-        indicationLabel: ind ? ind.label : undefined,
+        drugClassLabel,
+        indicationLabel,
+        broadCategory,
+        forceComplete: Boolean(v.forceComplete),
         missing: getMissingFields(v)
       };
     })
@@ -80,9 +92,14 @@ export async function saveVariant(input) {
     getAll('indications')
   ]);
 
+  const existing = input.id ? variants.find((v) => v.id === input.id) : null;
   const activeBrands = brands.filter((b) => !b.deletedAt);
   const codeClean = cleanOptionalField(input.brandCode).value;
-  const codeCheck = validateBrandCode(activeBrands, brandName, codeClean);
+  const bKey = buildBrandKey(brandName);
+  const brandsForCodeCheck = existing
+    ? activeBrands.map((b) => (b.nameKey === bKey && b.id === existing.brandId ? { ...b, brandCode: codeClean } : b))
+    : activeBrands;
+  const codeCheck = validateBrandCode(brandsForCodeCheck, brandName, codeClean);
   if (!codeCheck.ok) {
     const msg = codeCheck.reason === 'CODE_ON_OTHER_BRAND'
       ? `الكود (${codeClean}) مستخدم بالفعل لدواء آخر: ${codeCheck.conflictWith}`
@@ -95,6 +112,7 @@ export async function saveVariant(input) {
   const activeIngredient = cleanOptionalField(input.activeIngredient).value;
   const classLabel = cleanOptionalField(input.drugClassLabel).value;
   const indLabel = cleanOptionalField(input.indicationLabel).value;
+  const broadCat = normalizeBroadCategory(cleanOptionalField(input.broadCategory).value);
 
   const dedupeKey = buildVariantDedupeKey(brandName, strength, dosageForm);
   const dup = variants.find((v) => !v.deletedAt && v.activeDedupeKey === dedupeKey && v.id !== input.id);
@@ -103,10 +121,15 @@ export async function saveVariant(input) {
   }
 
   const ops = [];
-  const bKey = buildBrandKey(brandName);
   let brand = activeBrands.find((b) => b.nameKey === bKey);
   if (!brand) {
     brand = { id: generateId(), name: brandName, nameKey: bKey, ...(codeClean ? { brandCode: codeClean } : {}), createdAt: now, updatedAt: now };
+    ops.push({ store: 'brands', op: 'put', value: brand });
+  } else if (existing && brand.id === existing.brandId && (brand.brandCode || undefined) !== codeClean) {
+    const nextBrand = { ...brand, updatedAt: now };
+    if (codeClean) nextBrand.brandCode = codeClean;
+    else delete nextBrand.brandCode;
+    brand = nextBrand;
     ops.push({ store: 'brands', op: 'put', value: brand });
   } else if (codeClean && !brand.brandCode) {
     brand = { ...brand, brandCode: codeClean, updatedAt: now };
@@ -135,8 +158,6 @@ export async function saveVariant(input) {
     indicationId = ind.id;
   }
 
-  const existing = input.id ? variants.find((v) => v.id === input.id) : null;
-
   // Optional new/replacement picture (File from the form). The old image becomes an orphan
   // that the health check can clean up.
   let imageId = existing?.imageId;
@@ -152,6 +173,8 @@ export async function saveVariant(input) {
     }
   }
 
+  const forceComplete = input.forceComplete !== undefined ? Boolean(input.forceComplete) : Boolean(existing?.forceComplete);
+
   const variant = {
     id: existing ? existing.id : generateId(),
     brandId: brand.id,
@@ -160,9 +183,11 @@ export async function saveVariant(input) {
     ...(activeIngredient ? { activeIngredient } : {}),
     ...(drugClassId ? { drugClassId } : {}),
     ...(indicationId ? { indicationId } : {}),
+    ...(broadCat ? { broadCategory: broadCat } : {}),
     ...(imageId ? { imageId } : {}),
     category: input.category === 'cosmetic' ? 'cosmetic' : 'drug',
     refrigerated: Boolean(input.refrigerated),
+    forceComplete,
     source: existing ? existing.source : 'manual',
     activeDedupeKey: dedupeKey,
     createdAt: existing ? existing.createdAt : now,
@@ -174,6 +199,19 @@ export async function saveVariant(input) {
 
   await runAtomicBatch(['brands', 'variants', 'drugClasses', 'indications', 'images', 'auditLog'], ops);
   return { ok: true, data: variant };
+}
+
+export async function setVariantForceComplete(variantId, forceComplete) {
+  const variants = await getAll('variants');
+  const v = variants.find((x) => x.id === variantId && !x.deletedAt);
+  if (!v) return { ok: false, error: 'الصنف غير موجود.' };
+  const now = Date.now();
+  const updated = { ...v, forceComplete: Boolean(forceComplete), updatedAt: now };
+  await runAtomicBatch(['variants', 'auditLog'], [
+    { store: 'variants', op: 'put', value: updated },
+    { store: 'auditLog', op: 'put', value: { id: generateId(), action: 'TOGGLE_FORCE_COMPLETE', targetId: variantId, ts: now } }
+  ]);
+  return { ok: true, data: updated };
 }
 
 export async function softDeleteVariant(variantId) {

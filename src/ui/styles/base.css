@@ -4,6 +4,8 @@ html, body {
   margin: 0;
   padding: 0;
   min-height: 100dvh;
+  max-width: 100%;
+  overflow-x: hidden;
   background: var(--bg);
   color: var(--text);
   font-family: var(--font-ar);
@@ -15,6 +17,8 @@ html, body {
 
 .app-root {
   min-height: 100dvh;
+  max-width: 100%;
+  overflow-x: hidden;
   display: flex;
   flex-direction: column;
 }
@@ -23,7 +27,7 @@ html, body {
   width: 100%;
   max-width: 640px;
   margin-inline: auto;
-  padding: 16px 16px calc(var(--nav-h) + env(safe-area-inset-bottom, 0px) + 24px);
+  padding: 16px 16px calc(var(--nav-h) + env(safe-area-inset-bottom, 0px) + 56px);
   display: flex;
   flex-direction: column;
   gap: 16px;

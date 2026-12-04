@@ -8,6 +8,7 @@ export const trState = {
   batchSize: 10,
   classFilter: '',
   hardMode: false,
+  examMode: false,
   /** @type {any} */
   activeSession: null,
   /** @type {any} */

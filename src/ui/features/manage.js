@@ -1,5 +1,5 @@
 // @ts-check
-import { getEnrichedLibrary, getTrashItems, restoreVariant, permanentDeleteVariant, renameTaxonomy } from '../../services/databaseService.js';
+import { getEnrichedLibrary, getTrashItems, restoreVariant, permanentDeleteVariant, renameTaxonomy, setVariantForceComplete } from '../../services/databaseService.js';
 import { openVariantForm } from './library.js';
 import { renderImportSection, renderHealthSection } from './importView.js';
 import { renderBackupSection } from './backupView.js';
@@ -52,10 +52,16 @@ export async function renderManageView(onRerender) {
         <div class="chips" style="margin-bottom:12px;">
           ${Object.entries(FIELD_LABELS).map(([k, lbl]) => `<span class="chip chip-class tabular">${lbl}: ${counts[k]}</span>`).join('')}
         </div>
-        ${incomplete.length === 0 ? `<p class="text-muted" style="margin:0;">جميع الأصناف مكتملة البيانات.</p>` : incomplete.slice(0, 20).map((it) => `
-          <div class="detail-row">
-            <div><bdi class="ltr" style="font-weight:700;">${esc(it.brandName)}</bdi> <span class="text-subtle" style="font-size:12px;">(${it.missing.map((m) => FIELD_LABELS[m]).join('، ')})</span></div>
-            <button class="btn btn-tonal btn-sm" data-edit-q="${esc(it.id)}" type="button">استكمال</button>
+        ${incomplete.length === 0 ? `<p class="text-muted" style="margin:0;">جميع الأصناف مكتملة البيانات.</p>` : incomplete.slice(0, 30).map((it) => `
+          <div class="detail-row" style="flex-direction:column;align-items:stretch;gap:8px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;">
+              <div style="min-width:0;"><bdi class="ltr" dir="ltr" style="font-weight:700;">${esc(it.brandName)}</bdi> <span class="text-subtle" style="font-size:12px;">(${it.missing.map((m) => FIELD_LABELS[m]).join('، ')})</span></div>
+              <button class="btn btn-tonal btn-sm" data-edit-q="${esc(it.id)}" type="button">استكمال</button>
+            </div>
+            <label class="toggle-row" style="min-height:36px;font-size:13px;font-weight:500;color:var(--text-2);">
+              <input type="checkbox" data-force-complete="${esc(it.id)}" ${it.forceComplete ? 'checked' : ''} />
+              <span>اعتماد الصنف كمكتمل وإدخاله للتدريب (تجاهل النواقص)</span>
+            </label>
           </div>
         `).join('')}
       </section>
@@ -66,7 +72,7 @@ export async function renderManageView(onRerender) {
         <h2 class="section-title">سلة المهملات (${trash.length})</h2>
         ${trash.length === 0 ? `<p class="text-muted" style="margin:0;">سلة المهملات فارغة.</p>` : trash.map((t) => `
           <div class="detail-row">
-            <div><bdi class="ltr" style="font-weight:700;">${esc(t.brandName)}</bdi> <span class="text-muted ltr" style="font-size:13px;">${esc(t.strength || '')} ${esc(t.dosageForm || '')}</span></div>
+            <div><bdi class="ltr" dir="ltr" style="font-weight:700;">${esc(t.brandName)}</bdi> <span class="text-muted ltr" dir="ltr" style="font-size:13px;">${esc(t.strength || '')} ${esc(t.dosageForm || '')}</span></div>
             <div style="display:flex;gap:6px;">
               <button class="btn btn-tonal btn-sm" data-restore="${esc(t.id)}" type="button">${ICONS.restore} استعادة</button>
               <button class="btn btn-ghost btn-sm" data-perm-del="${esc(t.id)}" type="button" style="color:var(--error);">${ICONS.trash}</button>
@@ -79,11 +85,11 @@ export async function renderManageView(onRerender) {
     bodyHtml = `
       <section class="card">
         <h2 class="section-title">التصنيفات الدوائية (${classes.length})</h2>
-        ${classes.map((c) => `<div class="detail-row"><span class="ltr">${esc(c.label)}</span><button class="btn btn-ghost btn-sm" data-rename-store="drugClasses" data-rename-id="${esc(c.id)}" data-rename-label="${esc(c.label)}" type="button">إعادة تسمية</button></div>`).join('') || '<p class="text-muted">لا توجد تصنيفات بعد.</p>'}
+        ${classes.map((c) => `<div class="detail-row"><span class="ltr" dir="ltr">${esc(c.label)}</span><button class="btn btn-ghost btn-sm" data-rename-store="drugClasses" data-rename-id="${esc(c.id)}" data-rename-label="${esc(c.label)}" type="button">إعادة تسمية</button></div>`).join('') || '<p class="text-muted">لا توجد تصنيفات بعد.</p>'}
       </section>
       <section class="card">
         <h2 class="section-title">الاستخدامات الرئيسية (${indications.length})</h2>
-        ${indications.map((i) => `<div class="detail-row"><span class="ltr">${esc(i.label)}</span><button class="btn btn-ghost btn-sm" data-rename-store="indications" data-rename-id="${esc(i.id)}" data-rename-label="${esc(i.label)}" type="button">إعادة تسمية</button></div>`).join('') || '<p class="text-muted">لا توجد استخدامات بعد.</p>'}
+        ${indications.map((i) => `<div class="detail-row"><span class="ltr" dir="ltr">${esc(i.label)}</span><button class="btn btn-ghost btn-sm" data-rename-store="indications" data-rename-id="${esc(i.id)}" data-rename-label="${esc(i.label)}" type="button">إعادة تسمية</button></div>`).join('') || '<p class="text-muted">لا توجد استخدامات بعد.</p>'}
       </section>
     `;
   }
@@ -116,6 +122,23 @@ export async function renderManageView(onRerender) {
         b.addEventListener('click', () => {
           const it = incomplete.find((x) => x.id === b.getAttribute('data-edit-q'));
           if (it) openVariantForm(it, classes, indications, onRerender);
+        });
+      });
+      document.querySelectorAll('[data-force-complete]').forEach((chk) => {
+        chk.addEventListener('change', async (e) => {
+          const id = chk.getAttribute('data-force-complete') || '';
+          const val = /** @type {HTMLInputElement} */ (e.target).checked;
+          const res = await setVariantForceComplete(id, val);
+          if (res.ok) {
+            showToast('تم اعتماد الصنف كمكتمل وإدخاله للتدريب.', {
+              actionLabel: 'تراجع',
+              onAction: async () => {
+                await setVariantForceComplete(id, false);
+                onRerender();
+              }
+            });
+            onRerender();
+          }
         });
       });
       document.querySelectorAll('[data-restore]').forEach((b) => {

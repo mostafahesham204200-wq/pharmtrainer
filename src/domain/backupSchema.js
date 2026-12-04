@@ -143,7 +143,7 @@ export function planMerge(incoming, existing, incomingImages = []) {
       // Enrich the local twin with fields it lacks instead of dropping the backup's data.
       const patch = { ...twin };
       let changed = false;
-      for (const f of ['activeIngredient', 'drugClassId', 'indicationId', 'imageId']) {
+      for (const f of ['activeIngredient', 'broadCategory', 'drugClassId', 'indicationId', 'imageId', 'forceComplete']) {
         if (!patch[f] && row[f]) { patch[f] = row[f]; changed = true; }
       }
       if (changed) { patch.updatedAt = Math.max(twin.updatedAt || 0, row.updatedAt || 0); out('variants', patch); stats.updated++; }

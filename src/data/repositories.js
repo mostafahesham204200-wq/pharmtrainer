@@ -2,6 +2,7 @@
 import { getAll, putOne, runAtomicBatch } from './db.js';
 import { generateId, normalizeText } from '../domain/normalize.js';
 import { buildBrandKey, buildVariantDedupeKey } from '../domain/identity.js';
+import { getMissingFields } from '../domain/search.js';
 import { SAMPLE_DATASET } from '../domain/sampleData.js';
 
 export async function getDashboardSummary() {
@@ -15,9 +16,7 @@ export async function getDashboardSummary() {
   const now = Date.now();
   const dueToday = cards.filter((c) => c.due <= now).length;
   const fridgeCount = activeVariants.filter((v) => v.refrigerated).length;
-  const incompleteCount = activeVariants.filter(
-    (v) => !v.activeIngredient || !v.drugClassId || !v.indicationId || !v.imageId
-  ).length;
+  const incompleteCount = activeVariants.filter((v) => getMissingFields(v).length > 0).length;
   const hasSample = activeVariants.some((v) => v.source === 'sample');
 
   return {

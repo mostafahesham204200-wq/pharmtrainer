@@ -1,6 +1,7 @@
 // @ts-check
 import { cleanOptionalField, normalizeText } from './normalize.js';
 import { buildBrandKey, buildVariantDedupeKey, validateBrandCode } from './identity.js';
+import { normalizeBroadCategory } from './categories.js';
 
 const HEADER_MAP = {
   'medicine id': 'brandCode', 'brand code': 'brandCode', 'id': 'brandCode',
@@ -9,8 +10,10 @@ const HEADER_MAP = {
   'dosage form': 'dosageForm', 'form': 'dosageForm',
   'active ingredient': 'activeIngredient', 'ingredient': 'activeIngredient',
   'drug class': 'drugClass', 'class': 'drugClass',
+  'broad category': 'broadCategory', 'broadcategory': 'broadCategory', 'main category': 'broadCategory', 'therapeutic group': 'broadCategory', 'group': 'broadCategory',
   'primary indication': 'indication', 'indication': 'indication',
   'refrigeration required': 'refrigerated', 'refrigerated': 'refrigerated', 'fridge': 'refrigerated',
+  'force complete': 'forceComplete', 'forcecomplete': 'forceComplete', 'manual complete': 'forceComplete',
   'image filename': 'imageFilename', 'image': 'imageFilename',
   'category': 'category'
 };
@@ -29,6 +32,14 @@ function parseRefrigerated(val) {
   if (['yes', 'y', 'true', '1', 'نعم'].includes(n)) return { ok: true, value: true };
   if (['no', 'n', 'false', '0', 'لا'].includes(n)) return { ok: true, value: false };
   return { ok: false, value: false };
+}
+
+function parseOptionalBool(val) {
+  const n = normalizeText(val);
+  if (!n) return undefined;
+  if (['yes', 'y', 'true', '1', 'نعم'].includes(n)) return true;
+  if (['no', 'n', 'false', '0', 'لا'].includes(n)) return false;
+  return undefined;
 }
 
 export function planImport(rawRows, currentDb, opts = {}) {
@@ -66,13 +77,15 @@ export function planImport(rawRows, currentDb, opts = {}) {
       return;
     }
 
-    const optFields = ['brandCode', 'strength', 'dosageForm', 'activeIngredient', 'drugClass', 'indication', 'imageFilename'];
+    const optFields = ['brandCode', 'strength', 'dosageForm', 'activeIngredient', 'drugClass', 'broadCategory', 'indication', 'imageFilename'];
     const clean = {};
     for (const f of optFields) {
       const res = cleanOptionalField(r[f]);
       clean[f] = res.value;
       if (res.convertedEmpty) plan.convertedEmptyCount++;
     }
+    clean.broadCategory = normalizeBroadCategory(clean.broadCategory);
+    const forceComplete = parseOptionalBool(r.forceComplete);
 
     const catRaw = normalizeText(r.category);
     const category = catRaw === 'cosmetic' || catRaw === 'cosmetics' ? 'cosmetic' : defaultCategory;
@@ -111,8 +124,9 @@ export function planImport(rawRows, currentDb, opts = {}) {
       rowNum, brandName, brandCode: clean.brandCode,
       strength: clean.strength, dosageForm: clean.dosageForm,
       activeIngredient: clean.activeIngredient,
-      drugClass: clean.drugClass, indication: clean.indication,
-      refrigerated: refCheck.value, imageFilename: clean.imageFilename,
+      drugClass: clean.drugClass, broadCategory: clean.broadCategory, indication: clean.indication,
+      refrigerated: refCheck.value, ...(forceComplete !== undefined ? { forceComplete } : {}),
+      imageFilename: clean.imageFilename,
       category, dedupeKey
     };
 
@@ -126,6 +140,7 @@ export function planImport(rawRows, currentDb, opts = {}) {
     const fieldsToCheck = [
       { key: 'activeIngredient', cur: existing.activeIngredient, inc: clean.activeIngredient },
       { key: 'drugClass', cur: existingClass, inc: clean.drugClass },
+      { key: 'broadCategory', cur: existing.broadCategory, inc: clean.broadCategory },
       { key: 'indication', cur: existingInd, inc: clean.indication },
       { key: 'refrigerated', cur: existing.refrigerated, inc: refCheck.value }
     ];
@@ -143,6 +158,7 @@ export function planImport(rawRows, currentDb, opts = {}) {
     }
 
     if (clean.imageFilename && !existing.imageId) enrichFields.imageFilename = clean.imageFilename;
+    if (forceComplete && !existing.forceComplete) enrichFields.forceComplete = true;
 
     if (conflictFields.length > 0) {
       plan.conflicts.push({ rowNum, type: 'VARIANT_FIELDS', brandName, existingId: existing.id, fields: conflictFields, incoming: incomingObj });

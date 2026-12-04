@@ -2,11 +2,12 @@
 // Runs on the in-memory store used automatically when `indexedDB` is undefined (Node).
 // NOTE: memory mode does NOT enforce IndexedDB UNIQUE indexes — those are covered by the browser E2E checklist.
 import { initDatabase, getAll, runAtomicBatch } from '../src/data/db.js';
+import { getDashboardSummary } from '../src/data/repositories.js';
 import { writeZipStore } from '../src/data/zipCodec.js';
 import { encryptSecret, decryptSecret } from '../src/data/secretBox.js';
 import {
   saveVariant, softDeleteVariant, restoreVariant, permanentDeleteVariant, getEnrichedLibrary,
-  renameTaxonomy, rekeyVariantsIfNeeded, getTrashItems
+  renameTaxonomy, rekeyVariantsIfNeeded, getTrashItems, setVariantForceComplete
 } from '../src/services/databaseService.js';
 import { startTrainingBatch, recordAttempt, getActiveSession, abandonSession } from '../src/services/trainingService.js';
 import { prepareImportFile, commitImportPlan } from '../src/services/importService.js';
@@ -244,6 +245,31 @@ await test('training: active_ingredient attaches imageId; image mode never asks 
   eq(img.session.questions.length, 1);
   eq(img.session.questions[0].imageOnly, true);
   ok(img.session.questions[0].answer !== 'Panadol', 'image mode must not ask for Brand Name');
+});
+
+await test('forceComplete + broadCategory + brandCode edit + examMode review metadata', async () => {
+  const s = await saveVariant({ brandName: 'Streptoquin', dosageForm: 'Tablets', drugClassLabel: 'Antibiotic (Anti-diarrheal)', indicationLabel: 'Infectious diarrhea', brandCode: 'MED_100' });
+  ok(s.ok, s.error);
+  eq((await getDashboardSummary()).incompleteCount, 1); // missing strength & image
+  await setVariantForceComplete(s.data.id, true);
+  eq((await getDashboardSummary()).incompleteCount, 0); // forceComplete overrides missing fields!
+  const { items } = await getEnrichedLibrary();
+  eq(items[0].missing.length, 0);
+  eq(items[0].broadCategory, 'Antibiotics & Anti-infectives');
+
+  // Edit brandCode on existing brand succeeds
+  const ed = await saveVariant({ id: s.data.id, brandName: 'Streptoquin', dosageForm: 'Tablets', drugClassLabel: 'Antibiotic (Anti-diarrheal)', indicationLabel: 'Infectious diarrhea', brandCode: 'MED_200', forceComplete: true });
+  ok(ed.ok, ed.error);
+  eq((await getEnrichedLibrary()).items[0].brandCode, 'MED_200');
+
+  // Exam Mode stores variantId, prompt, and examMode flag for final review + deep link
+  await saveVariant(drug({ brandName: 'Antodine', drugClassLabel: 'H2 Receptor Antagonist', indicationLabel: 'GERD' }));
+  const ex = await startTrainingBatch({ mode: 'drug_class', batchSize: 5, category: 'drug', examMode: true });
+  ok(ex.ok);
+  eq(ex.session.examMode, true);
+  const { updatedSession } = await recordAttempt(ex.session, ex.session.questions[0], { correct: false, answerGiven: 'WrongClass' }, 1200);
+  ok(Boolean(updatedSession.results[0].variantId), 'variantId stored for deep link');
+  ok(Boolean(updatedSession.results[0].prompt), 'prompt stored for exam review');
 });
 
 await test('secretBox: round-trip and wrong passphrase', async () => {

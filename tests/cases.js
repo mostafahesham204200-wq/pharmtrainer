@@ -3,9 +3,9 @@ import { normalizeUnit, cleanOptionalField } from '../src/domain/normalize.js';
 import { buildBrandKey, buildVariantDedupeKey, validateBrandCode } from '../src/domain/identity.js';
 import { getMissingFields, filterLibraryItems } from '../src/domain/search.js';
 import { planImport } from '../src/domain/importPlanner.js';
-import { matchBrandAnswer, gradeBrandSet, editDistance } from '../src/domain/matcher.js';
+import { matchBrandAnswer, gradeBrandSet, editDistance, matchAnyBrandRecall } from '../src/domain/matcher.js';
 import { createCard, reviewCard, rateAnswer } from '../src/domain/scheduler.js';
-import { generateQuizBatch } from '../src/domain/quiz.js';
+import { generateQuizBatch, checkEligibility } from '../src/domain/quiz.js';
 import { computeProgressStats } from '../src/domain/stats.js';
 import { sanitizeAiConfigForBackup, mergeAiConfigOnRestore, validateBackupManifest, planMerge } from '../src/domain/backupSchema.js';
 import { buildGroundedContext, buildSystemInstruction, renderSafeMarkdown } from '../src/domain/grounding.js';
@@ -13,6 +13,7 @@ import { sniffImageMime, fitWithin } from '../src/data/imageProcessor.js';
 import { nameSimilarity, findLookalikes, mayShareIngredient } from '../src/domain/lasa.js';
 import { normalizeSearch } from '../src/domain/normalize.js';
 import { matchMentionedRecords } from '../src/domain/grounding.js';
+import { BROAD_CATEGORIES, resolveBroadCategory } from '../src/domain/categories.js';
 import { esc } from '../src/ui/utils/html.js';
 
 export function defineTests(test, assertEq) {
@@ -330,5 +331,56 @@ test('normalizeUnit equates "500 mg" and "500mg" and "1 gm" -> "1g"', () => {
           assertEq(q.imageId, undefined);
         }
       }
+    });
+
+    test('forceComplete marks multi-component / strengthless variants 100% complete', () => {
+      assertEq(getMissingFields({ refrigerated: false, forceComplete: true }).length, 0);
+      assertEq(getMissingFields({ refrigerated: false, forceComplete: false }).length > 0, true);
+    });
+
+    test('BROAD_CATEGORIES defines 12 groups and resolveBroadCategory infers groups accurately', () => {
+      assertEq(BROAD_CATEGORIES.length, 12);
+      assertEq(resolveBroadCategory({ drugClassLabel: 'Antibiotic (Lincosamides)' }), 'Antibiotics & Anti-infectives');
+      assertEq(resolveBroadCategory({ drugClassLabel: 'H2 Receptor Antagonist' }), 'GIT');
+      assertEq(resolveBroadCategory({ dosageForm: 'Eye Drops', drugClassLabel: 'Lubricant' }), 'Eye, Ear & Nasal Drops');
+      assertEq(resolveBroadCategory({ drugClassLabel: 'NSAIDs' }), 'Analgesics, NSAIDs & Musculoskeletal');
+      assertEq(resolveBroadCategory({ drugClassLabel: 'Long-acting Insulin' }), 'Endocrine & Diabetes');
+    });
+
+    test('distractors pull from completely different drug families instead of clustering in one family', () => {
+      const items = [
+        { id: '1', brandId: 'b1', brandName: 'Zithromax', drugClassLabel: 'Antibiotic (Macrolides)', broadCategory: 'Antibiotics & Anti-infectives', indicationLabel: 'Respiratory macrolide infection', category: 'drug' },
+        { id: '2', brandId: 'b2', brandName: 'Klacid', drugClassLabel: 'Antibiotic (Macrolides - Clarithromycin)', broadCategory: 'Antibiotics & Anti-infectives', indicationLabel: 'H. pylori macrolide therapy', category: 'drug' },
+        { id: '3', brandId: 'b3', brandName: 'Rovamycin', drugClassLabel: 'Antibiotic (Macrolides - Spiramycin)', broadCategory: 'Antibiotics & Anti-infectives', indicationLabel: 'Toxoplasmosis macrolide', category: 'drug' },
+        { id: '4', brandId: 'b4', brandName: 'Antodine', drugClassLabel: 'H2 Receptor Antagonist', broadCategory: 'GIT', indicationLabel: 'Peptic ulcer and GERD', category: 'drug' },
+        { id: '5', brandId: 'b5', brandName: 'Concor', drugClassLabel: 'Cardioselective Beta-Blocker', broadCategory: 'Cardiovascular & Blood', indicationLabel: 'Hypertension and angina', category: 'drug' },
+        { id: '6', brandId: 'b6', brandName: 'Cipralex', drugClassLabel: 'Antidepressant (SSRI)', broadCategory: 'CNS & Psychiatry', indicationLabel: 'Major depressive disorder', category: 'drug' }
+      ];
+      const clsBatch = generateQuizBatch(items, { mode: 'drug_class', batchSize: 10 });
+      const zithroQ = clsBatch.questions.find((q) => q.brandName === 'Zithromax');
+      const macrolideChoices = zithroQ.options.filter((o) => o.includes('Macrolides'));
+      assertEq(macrolideChoices.length, 1); // ONLY the correct answer is a Macrolide; all 3 distractors come from GIT/CV/CNS!
+    });
+
+    test('LASA auto-pairs shared-prefix/stem brands and works even when filtered by broadCategory', () => {
+      const items = [
+        { id: '1', brandId: 'b1', brandName: 'Concor 5mg', activeIngredient: 'Bisoprolol', broadCategory: 'Cardiovascular & Blood', category: 'drug' },
+        { id: '2', brandId: 'b2', brandName: 'Controloc 40mg', activeIngredient: 'Pantoprazole', broadCategory: 'GIT', category: 'drug' }
+      ];
+      const elig = checkEligibility(items, 'lasa', { category: 'drug', classFilter: 'Cardiovascular & Blood' });
+      assertEq(elig.eligible.length, 1);
+      const batch = generateQuizBatch(items, { mode: 'lasa', category: 'drug', classFilter: 'Cardiovascular & Blood' });
+      assertEq(batch.questions.length, 1);
+      assertEq(batch.questions[0].options.length, 2);
+    });
+
+    test('matchAnyBrandRecall accepts a single brand with fuzzy typo tolerance and lists sibling brands', () => {
+      const allBrands = ['Actifast', 'Cataflam', 'Brufen', 'Augmentin'];
+      const r = matchAnyBrandRecall('Catafalm', ['Actifast', 'Cataflam', 'Brufen'], allBrands);
+      assertEq(r.correct, true);
+      assertEq(r.status, 'almost');
+      assertEq(r.matchedBrand, 'Cataflam');
+      assertEq(r.otherBrands.join(','), 'Actifast,Brufen');
+      assertEq(matchAnyBrandRecall('Augmentin', ['Actifast', 'Cataflam'], allBrands).correct, false);
     });
 }
